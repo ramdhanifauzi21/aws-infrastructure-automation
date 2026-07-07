@@ -1,0 +1,147 @@
+---
+# ─────────────────────────────────────────
+# UFW GATEWAY SERVER
+# ─────────────────────────────────────────
+- name: Allow HTTP port
+  ufw:
+    rule: allow
+    port: "80"
+    proto: tcp
+  tags: ufw
+
+- name: Allow HTTPS port
+  ufw:
+    rule: allow
+    port: "443"
+    proto: tcp
+  tags: ufw
+
+# ─────────────────────────────────────────
+# NGINX
+# ─────────────────────────────────────────
+- name: Install Nginx
+  apt:
+    name: nginx
+    state: present
+    update_cache: yes
+  tags: nginx
+
+- name: Install apache2-utils (for htpasswd)
+  apt:
+    name: apache2-utils
+    state: present
+  tags: nginx
+
+- name: Create htpasswd for Prometheus basic auth
+  command: htpasswd -cb /etc/nginx/.htpasswd {{ username }} {{ user_password }}
+  tags: nginx
+
+- name: Create htpasswd for Docker Registry basic auth
+  command: htpasswd -cb /etc/nginx/.htpasswd_registry {{ registry_username }} {{ registry_password }}
+  tags: nginx
+
+- name: Start and enable Nginx
+  service:
+    name: nginx
+    state: started
+    enabled: yes
+  tags: nginx
+
+# ─────────────────────────────────────────
+# CERTBOT
+# ─────────────────────────────────────────
+- name: Install Certbot and Cloudflare plugin
+  apt:
+    name:
+      - certbot
+      - python3-certbot-dns-cloudflare
+    state: present
+    update_cache: yes
+  tags: certbot
+
+- name: Create Cloudflare credentials file
+  copy:
+    dest: /etc/letsencrypt/cloudflare.ini
+    content: |
+      dns_cloudflare_api_token = {{ cloudflare_api_token }}
+    mode: "0600"
+    owner: root
+    group: root
+  tags: certbot
+
+- name: Issue wildcard SSL certificate
+  command: >
+    certbot certonly
+    --dns-cloudflare
+    --dns-cloudflare-credentials /etc/letsencrypt/cloudflare.ini
+    --dns-cloudflare-propagation-seconds 30
+    -d "{{ certbot_domain }}"
+    -d "{{ domain }}"
+    -d "*.staging.{{ domain }}"
+    --email {{ cloudflare_email }}
+    --agree-tos
+    --non-interactive
+  args:
+    creates: /etc/letsencrypt/live/{{ domain }}/fullchain.pem
+  tags: certbot
+
+# ─────────────────────────────────────────
+# NGINX CONFIG
+# ─────────────────────────────────────────
+- name: Remove default nginx config
+  file:
+    path: /etc/nginx/sites-enabled/default
+    state: absent
+  tags: nginx_config
+
+- name: Copy nginx config
+  template:
+    src: nginx.conf.j2
+    dest: /etc/nginx/sites-available/dumbmerch.conf
+    mode: "0644"
+  tags: nginx_config
+
+- name: Enable nginx config
+  file:
+    src: /etc/nginx/sites-available/dumbmerch.conf
+    dest: /etc/nginx/sites-enabled/dumbmerch.conf
+    state: link
+  tags: nginx_config
+
+- name: Test nginx config
+  command: nginx -t
+  tags: nginx_config
+
+- name: Reload nginx
+  service:
+    name: nginx
+    state: reloaded
+  tags: nginx_config
+
+# ─────────────────────────────────────────
+# SSL AUTO RENEWAL
+# ─────────────────────────────────────────
+- name: Create SSL renewal script
+  copy:
+    dest: /home/{{ username }}/renew-ssl.sh
+    content: |
+      #!/bin/bash
+      certbot renew --quiet \
+        --dns-cloudflare \
+        --dns-cloudflare-credentials /etc/letsencrypt/cloudflare.ini
+      systemctl reload nginx
+    mode: "0755"
+    owner: "{{ username }}"
+  tags: ssl_renew
+
+- name: Add cronjob for SSL renewal
+  cron:
+    name: "Renew SSL certificate"
+    minute: "0"
+    hour: "0"
+    day: "1"
+    month: "*"
+    weekday: "*"
+    job: "/home/{{ username }}/renew-ssl.sh >> /home/{{ username }}/renew-ssl.log 2>&1"
+    user: root
+  tags: ssl_renew

@@ -1,0 +1,61 @@
+---
+# ─────────────────────────────────────────
+# UFW MONITORING SERVER
+# ─────────────────────────────────────────
+- name: Allow Prometheus port
+  ufw:
+    rule: allow
+    port: "{{ prometheus_port }}"
+    proto: tcp
+  tags: ufw
+
+- name: Allow Grafana port
+  ufw:
+    rule: allow
+    port: "{{ grafana_port }}"
+    proto: tcp
+  tags: ufw
+
+- name: Allow cAdvisor port
+  ufw:
+    rule: allow
+    port: "{{ cadvisor_port }}"
+    proto: tcp
+  tags: ufw
+
+# ─────────────────────────────────────────
+# MONITORING
+# ─────────────────────────────────────────
+- name: Create monitoring directory
+  file:
+    path: /home/{{ username }}/monitoring
+    state: directory
+    owner: "{{ username }}"
+    group: "{{ username }}"
+    mode: "0755"
+  tags: monitoring
+
+- name: Copy prometheus config
+  template:
+    src: prometheus.yml.j2
+    dest: /home/{{ username }}/monitoring/prometheus.yml
+    owner: "{{ username }}"
+    group: "{{ username }}"
+  tags: monitoring
+
+- name: Copy docker-compose monitoring
+  template:
+    src: docker-compose.yml.j2
+    dest: /home/{{ username }}/monitoring/docker-compose.yml
+    owner: "{{ username }}"
+    group: "{{ username }}"
+  tags: monitoring
+
+- name: Deploy monitoring stack
+  shell: |
+    cd /home/{{ username }}/monitoring
+    docker compose up -d
+  become_user: "{{ username }}"
+  async: 600
+  poll: 10
+  tags: monitoring

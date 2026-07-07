@@ -1,0 +1,296 @@
+---
+# ─────────────────────────────────────────
+# UFW K3S MASTER
+# ─────────────────────────────────────────
+- name: Allow Kubernetes API port
+  ufw:
+    rule: allow
+    port: "6443"
+    proto: tcp
+  tags: k3s-ufw
+  when: "'k3s_master' in group_names"
+
+- name: Allow Flannel VXLAN port
+  ufw:
+    rule: allow
+    port: "8472"
+    proto: udp
+  tags: k3s-ufw
+  when: "'k3s_master' in group_names"
+
+# ─────────────────────────────────────────
+# INSTALL K3S SERVER (MASTER)
+# ─────────────────────────────────────────
+- name: Install k3s server on master
+  shell: |
+    curl -sfL https://get.k3s.io | INSTALL_K3S_VERSION={{ k3s_version }} sh -s - server \
+      --disable traefik \
+      --write-kubeconfig-mode 644 \
+      --node-ip {{ hostvars['master-server']['ansible_host'] }} \
+      --node-name master \
+      --tls-san {{ hostvars['master-server']['ansible_host'] }}
+  args:
+    creates: /usr/local/bin/k3s
+  when: "'k3s_master' in group_names"
+  tags: k3s-install
+
+- name: Wait for k3s to be ready
+  shell: k3s kubectl get nodes
+  register: k3s_ready
+  until: k3s_ready.rc == 0
+  retries: 10
+  delay: 5
+  when: "'k3s_master' in group_names"
+  tags: k3s-install
+
+- name: Get k3s node token
+  slurp:
+    src: /var/lib/rancher/k3s/server/node-token
+  register: k3s_token_raw
+  when: "'k3s_master' in group_names"
+  tags: k3s-install
+
+- name: Set k3s token as fact
+  set_fact:
+    k3s_node_token: "{{ k3s_token_raw.content | b64decode | trim }}"
+  when: "'k3s_master' in group_names"
+  tags: k3s-install
+
+# ─────────────────────────────────────────
+# UFW K3S WORKER
+# ─────────────────────────────────────────
+- name: Allow Kubelet API port
+  ufw:
+    rule: allow
+    port: "10250"
+    proto: tcp
+  tags: k3s-ufw
+  when: "'k3s_worker' in group_names"
+
+- name: Allow Flannel VXLAN port (worker)
+  ufw:
+    rule: allow
+    port: "8472"
+    proto: udp
+  tags: k3s-ufw
+  when: "'k3s_worker' in group_names"
+
+- name: Allow NodePort range
+  ufw:
+    rule: allow
+    port: "30000:32767"
+    proto: tcp
+  tags: k3s-ufw
+  when: "'k3s_worker' in group_names"
+
+# ─────────────────────────────────────────
+# INSTALL K3S AGENT (WORKER)
+# ─────────────────────────────────────────
+- name: Install k3s agent on worker
+  shell: |
+    curl -sfL https://get.k3s.io | INSTALL_K3S_VERSION={{ k3s_version }} sh -s - agent \
+      --server https://{{ hostvars['master-server']['ansible_host'] }}:6443 \
+      --token {{ hostvars['master-server']['k3s_node_token'] }} \
+      --node-ip {{ hostvars['worker-server']['ansible_host'] }} \
+      --node-name worker
+  args:
+    creates: /usr/local/bin/k3s-agent
+  when: "'k3s_worker' in group_names"
+  tags: k3s-install
+
+# SET NOT SUDO
+- name: Create kubectl symlink
+  file:
+    src: /usr/local/bin/k3s
+    dest: /usr/local/bin/kubectl
+    state: link
+  when: "'k3s_master' in group_names"
+  tags: k3s-config
+
+- name: Set KUBECONFIG env for user
+  lineinfile:
+    path: /home/{{ username }}/.bashrc
+    line: "export KUBECONFIG=/etc/rancher/k3s/k3s.yaml"
+    create: yes
+  when: "'k3s_master' in group_names"
+  tags: k3s-config
+
+# ─────────────────────────────────────────
+# HELM
+# ─────────────────────────────────────────
+- name: Install Helm
+  shell: |
+    curl -fsSL -o /tmp/get_helm.sh https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-3
+    chmod 700 /tmp/get_helm.sh
+    /tmp/get_helm.sh
+  args:
+    creates: /usr/local/bin/helm
+  when: "'k3s_master' in group_names"
+  tags: helm-install
+
+# ─────────────────────────────────────────
+# INGRESS-NGINX
+# ─────────────────────────────────────────
+- name: Add ingress-nginx Helm repo
+  shell: helm repo add ingress-nginx https://kubernetes.github.io/ingress-nginx
+  environment:
+    KUBECONFIG: /etc/rancher/k3s/k3s.yaml
+  when: "'k3s_master' in group_names"
+  tags: ingress-install
+
+- name: Update Helm repos
+  shell: helm repo update
+  environment:
+    KUBECONFIG: /etc/rancher/k3s/k3s.yaml
+  when: "'k3s_master' in group_names"
+  tags: ingress-install
+
+- name: Install ingress-nginx
+  shell: |
+    helm upgrade --install ingress-nginx ingress-nginx/ingress-nginx \
+      --namespace ingress-nginx \
+      --create-namespace \
+      --set controller.hostNetwork=true \
+      --set controller.service.type=ClusterIP \
+      --set controller.kind=DaemonSet \
+      --set controller.admissionWebhooks.enabled=false
+  environment:
+    KUBECONFIG: /etc/rancher/k3s/k3s.yaml
+  when: "'k3s_master' in group_names"
+  tags: ingress-install
+
+# ─────────────────────────────────────────
+# NAMESPACE PRODUCTION
+# ─────────────────────────────────────────
+- name: Create production namespace
+  shell: kubectl create namespace production --dry-run=client -o yaml | kubectl apply -f -
+  environment:
+    KUBECONFIG: /etc/rancher/k3s/k3s.yaml
+  when: "'k3s_master' in group_names"
+  tags: postgres
+
+# ─────────────────────────────────────────
+# POSTGRESQL SECRET
+# ─────────────────────────────────────────
+- name: Create PostgreSQL secret
+  shell: |
+    kubectl create secret generic postgresql-secret \
+      --from-literal=POSTGRES_DB={{ prod_db_name }} \
+      --from-literal=POSTGRES_USER={{ prod_db_user }} \
+      --from-literal=POSTGRES_PASSWORD={{ prod_db_password }} \
+      --namespace production \
+      --dry-run=client -o yaml | kubectl apply -f -
+  environment:
+    KUBECONFIG: /etc/rancher/k3s/k3s.yaml
+  when: "'k3s_master' in group_names"
+  no_log: true
+  tags: postgres
+
+# ─────────────────────────────────────────
+# POSTGRESQL STATEFULSET + PV + SERVICE
+# ─────────────────────────────────────────
+- name: Deploy PostgreSQL StatefulSet
+  shell: kubectl apply -f -
+  args:
+    stdin: |
+      apiVersion: apps/v1
+      kind: StatefulSet
+      metadata:
+        name: postgresql
+        namespace: production
+      spec:
+        selector:
+          matchLabels:
+            app: postgresql
+        serviceName: postgresql-service
+        replicas: 1
+        template:
+          metadata:
+            labels:
+              app: postgresql
+          spec:
+            containers:
+              - name: postgresql
+                image: postgres:16-alpine
+                ports:
+                  - containerPort: 5432
+                envFrom:
+                  - secretRef:
+                      name: postgresql-secret
+                volumeMounts:
+                  - name: postgresql-storage
+                    mountPath: /var/lib/postgresql/data
+        volumeClaimTemplates:
+          - metadata:
+              name: postgresql-storage
+            spec:
+              accessModes:
+                - ReadWriteOnce
+              storageClassName: local-path
+              resources:
+                requests:
+                  storage: 1Gi
+      ---
+      apiVersion: v1
+      kind: Service
+      metadata:
+        name: postgresql-service
+        namespace: production
+      spec:
+        selector:
+          app: postgresql
+        type: ClusterIP
+        ports:
+          - protocol: TCP
+            port: 5432
+            targetPort: 5432
+  environment:
+    KUBECONFIG: /etc/rancher/k3s/k3s.yaml
+  when: "'k3s_master' in group_names"
+  tags: postgres
+
+# ─────────────────────────────────────────
+# DOCKER REGISTRY SECRET
+# ─────────────────────────────────────────
+- name: Create Docker registry secret
+  shell: |
+    kubectl create secret docker-registry registry-secret \
+      --docker-server={{ registry_domain }} \
+      --docker-username={{ username }} \
+      --docker-password={{ user_password }} \
+      --namespace production \
+      --dry-run=client -o yaml | kubectl apply -f -
+  environment:
+    KUBECONFIG: /etc/rancher/k3s/k3s.yaml
+  when: "'k3s_master' in group_names"
+  no_log: true
+  tags: registry-k3s
+
+# ─────────────────────────────────────────
+# BACKEND SECRET
+# ─────────────────────────────────────────
+- name: Create backend secret
+  shell: |
+    kubectl create secret generic backend-secret \
+      --from-literal=DB_HOST=postgresql-service \
+      --from-literal=DB_USER={{ prod_db_user }} \
+      --from-literal=DB_PASSWORD={{ prod_db_password }} \
+      --from-literal=DB_NAME={{ prod_db_name }} \
+      --from-literal=DB_PORT={{ prod_db_port }} \
+      --namespace production \
+      --dry-run=client -o yaml | kubectl apply -f -
+  environment:
+    KUBECONFIG: /etc/rancher/k3s/k3s.yaml
+  when: "'k3s_master' in group_names"
+  no_log: true
+  tags: backend-secret
+
+# ─────────────────────────────────────────
+# FLUXCD CLI
+# ─────────────────────────────────────────
+- name: Install FluxCD CLI
+  shell: curl -s https://fluxcd.io/install.sh | sudo bash
+  args:
+    creates: /usr/local/bin/flux
+  when: "'k3s_master' in group_names"
+  tags: flux-install

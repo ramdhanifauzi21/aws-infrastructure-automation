@@ -1,0 +1,49 @@
+[gateway]
+gateway-server ansible_host=122.248.253.136 gateway_private_ip=10.0.1.12
+
+[apps]
+apps-server ansible_host=10.0.2.236
+
+[database]
+database-server ansible_host=10.0.2.235
+
+[monitoring]
+monitoring-server ansible_host=10.0.2.130
+
+[cicd]
+cicd-server ansible_host=10.0.2.72
+
+[k3s_master]
+master-server ansible_host=10.0.2.230
+
+[k3s_worker]
+worker-server ansible_host=10.0.2.152
+
+[docker_server]
+apps-server
+gateway-server
+database-server
+monitoring-server
+cicd-server
+
+[k3s_cluster:children]
+k3s_master
+k3s_worker
+
+[private:children]
+apps
+database
+monitoring
+cicd
+k3s_master
+k3s_worker
+
+[all:vars]
+ansible_user=finaltask-fauzi
+ansible_port=6969
+ansible_ssh_private_key_file=~/.ssh/id_rsa
+ansible_python_interpreter=/usr/bin/python3
+ansible_ssh_common_args='-o StrictHostKeyChecking=no'
+
+[private:vars]
+ansible_ssh_common_args='-o StrictHostKeyChecking=no -o ProxyCommand="ssh -W %h:%p -p 6969 -i ~/.ssh/id_rsa finaltask-fauzi@122.248.253.136 -o StrictHostKeyChecking=no"'

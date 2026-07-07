@@ -1,0 +1,117 @@
+---
+# ─────────────────────────────────────────
+# CREATE USER
+# ─────────────────────────────────────────
+- name: Create user {{ username }}
+  user:
+    name: "{{ username }}"
+    password: "{{ user_password | password_hash('sha512') }}"
+    shell: /bin/bash
+    groups: sudo
+    append: yes
+    state: present
+  tags: user
+
+- name: Create .ssh directory
+  file:
+    path: /home/{{ username }}/.ssh
+    state: directory
+    owner: "{{ username }}"
+    group: "{{ username }}"
+    mode: "0700"
+  tags: user
+
+- name: Copy SSH public key
+  authorized_key:
+    user: "{{ username }}"
+    state: present
+    key: "{{ lookup('file', '~/.ssh/id_rsa.pub') }}"
+  tags: user
+
+- name: Allow sudo without password
+  lineinfile:
+    path: /etc/sudoers
+    line: "{{ username }} ALL=(ALL) NOPASSWD:ALL"
+    validate: "visudo -cf %s"
+  tags: user
+
+# ─────────────────────────────────────────
+# DISABLE UBUNTU
+# ─────────────────────────────────────────
+- name: Disable login user ubuntu
+  user:
+    name: ubuntu
+    password_lock: true
+    shell: /usr/sbin/nologin
+  tags: disable-ubuntu
+
+# ─────────────────────────────────────────
+# Disable password auth, enable pubkey, restart SSH
+# ─────────────────────────────────────────
+- name: Disable password authentication
+  lineinfile:
+    path: /etc/ssh/sshd_config
+    regexp: "^#?PasswordAuthentication"
+    line: "PasswordAuthentication no"
+  tags: ssh
+
+- name: Enable pubkey authentication
+  lineinfile:
+    path: /etc/ssh/sshd_config
+    regexp: "^#?PubkeyAuthentication"
+    line: "PubkeyAuthentication yes"
+  tags: ssh
+
+- name: Restart SSH service
+  service:
+    name: ssh
+    state: restarted
+  async: 30
+  poll: 0
+  tags: ssh
+
+# UFW
+- name: Install UFW
+  apt:
+    name: ufw
+    state: present
+    update_cache: yes
+  tags: ufw
+
+- name: Allow SSH port (6969)
+  ufw:
+    rule: allow
+    port: "{{ ssh_port }}"
+    proto: tcp
+  tags: ufw
+
+- name: Allow Node Exporter
+  ufw:
+    rule: allow
+    port: "{{ node_exporter_port }}"
+    proto: tcp
+  tags: ufw
+
+- name: Enable UFW
+  ufw:
+    state: enabled
+    policy: deny
+    direction: incoming
+  tags: ufw
+
+# ─────────────────────────────────────────
+# NODE EXPORTER
+# ─────────────────────────────────────────
+- name: Install Node Exporter
+  apt:
+    name: prometheus-node-exporter
+    state: present
+    update_cache: yes
+  tags: node-exporter
+
+- name: Start and enable Node Exporter
+  service:
+    name: prometheus-node-exporter
+    state: started
+    enabled: yes
+  tags: node-exporter

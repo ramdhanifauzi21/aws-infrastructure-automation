@@ -1,0 +1,80 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  - job_name: 'prometheus'
+    static_configs:
+      - targets: ['localhost:9090']
+
+# ─────────────────────────────────────────
+# Node-Exporter All Server
+# ─────────────────────────────────────────
+  - job_name: 'node-exporter-gateway'
+    static_configs:
+      - targets: ['{{ hostvars["gateway-server"]["gateway_private_ip"] }}:9100']
+        labels:
+          instance: 'fauzi-gateway'
+
+  - job_name: 'node-exporter-app'
+    static_configs:
+      - targets: ['{{ hostvars["apps-server"]["ansible_host"] }}:9100']
+        labels:
+          instance: 'fauzi-app'
+
+  - job_name: 'node-exporter-database'
+    static_configs:
+      - targets: ['{{ hostvars["database-server"]["ansible_host"] }}:9100']
+        labels:
+          instance: 'fauzi-database'
+
+  - job_name: 'node-exporter-monitoring'
+    static_configs:
+      - targets: ['{{ hostvars["monitoring-server"]["ansible_host"] }}:9100']
+        labels:
+          instance: 'fauzi-monitoring'
+
+  - job_name: 'node-exporter-cicd'
+    static_configs:
+      - targets: ['{{ hostvars["cicd-server"]["ansible_host"] }}:9100']
+        labels:
+          instance: 'fauzi-cicd'
+
+  - job_name: 'node-exporter-master'
+    static_configs:
+      - targets: ['{{ hostvars["master-server"]["ansible_host"] }}:9100']
+        labels:
+          instance: 'fauzi-master'
+
+  - job_name: 'node-exporter-worker'
+    static_configs:
+      - targets: ['{{ hostvars["worker-server"]["ansible_host"] }}:9100']
+        labels:
+          instance: 'fauzi-worker'
+
+# ─────────────────────────────────────────
+# cAdvisor (Container)
+# ─────────────────────────────────────────
+  - job_name: 'cadvisor-app'
+    static_configs:
+      - targets: ['{{ hostvars["apps-server"]["ansible_host"] }}:8080']
+        labels:
+          instance: 'fauzi-app'
+
+  - job_name: 'cadvisor-database'
+    static_configs:
+      - targets: ['{{ hostvars["database-server"]["ansible_host"] }}:8080']
+        labels:
+          instance: 'fauzi-database'
+
+  - job_name: 'cadvisor-monitoring'
+    static_configs:
+      - targets: ['cadvisor:8080']
+        labels:
+          instance: 'fauzi-monitoring'
+
+  - job_name: 'cadvisor-cicd'
+    static_configs:
+      - targets: ['{{ hostvars["cicd-server"]["ansible_host"] }}:8080']
+        labels:
+          instance: 'fauzi-cicd'

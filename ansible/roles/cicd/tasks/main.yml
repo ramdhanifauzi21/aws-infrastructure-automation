@@ -1,0 +1,203 @@
+---
+# ─────────────────────────────────────────
+# UFW SONARQUBE
+# ─────────────────────────────────────────
+- name: Allow SonarQube port
+  ufw:
+    rule: allow
+    port: "{{ sonarqube_port }}"
+    proto: tcp
+  tags: ufw
+
+# ─────────────────────────────────────────
+# SWAP
+# ─────────────────────────────────────────
+- name: Create swap file
+  command: fallocate -l 4G /swapfile
+  args:
+    creates: /swapfile
+  tags: swap
+
+- name: Set swap permissions
+  file:
+    path: /swapfile
+    mode: "0600"
+  tags: swap
+
+- name: Format swap
+  command: mkswap /swapfile
+  tags: swap
+
+- name: Enable swap
+  command: swapon /swapfile
+  ignore_errors: yes
+  tags: swap
+
+- name: Persist swap on reboot
+  lineinfile:
+    path: /etc/fstab
+    line: "/swapfile none swap sw 0 0"
+    state: present
+  tags: swap
+
+# ─────────────────────────────────────────
+# DEPLOY SONARQUBE
+# ─────────────────────────────────────────
+- name: Set vm.max_map_count for SonarQube
+  sysctl:
+    name: vm.max_map_count
+    value: "262144"
+    state: present
+    reload: yes
+  tags: sonarqube
+
+- name: Create SonarQube directory
+  file:
+    path: /home/{{ username }}/sonarqube
+    state: directory
+    owner: "{{ username }}"
+    group: "{{ username }}"
+    mode: "0755"
+  tags: sonarqube
+
+- name: Copy docker-compose SonarQube
+  template:
+    src: sonarqube.yml.j2
+    dest: /home/{{ username }}/sonarqube/docker-compose.yml
+    owner: "{{ username }}"
+    group: "{{ username }}"
+  tags: sonarqube
+
+- name: Set permission sonarqube directories
+  file:
+    path: /home/{{ username }}/sonarqube/{{ item }}
+    state: directory
+    owner: "1000"
+    group: "1000"
+    mode: "0755"
+  loop:
+    - data
+    - logs
+    - extensions
+  tags: sonarqube
+
+- name: Deploy SonarQube
+  shell: |
+    cd /home/{{ username }}/sonarqube
+    docker compose up -d
+  become_user: "{{ username }}"
+  async: 600
+  poll: 10
+  tags: sonarqube
+
+# ─────────────────────────────────────────
+# GITHUB ACTION RUNNER
+# ─────────────────────────────────────────
+# Directory
+- name: Create actions-runner frontend directory
+  file:
+    path: /home/{{ username }}/actions-runner/frontend
+    state: directory
+    owner: "{{ username }}"
+    group: "{{ username }}"
+    mode: "0755"
+  tags: runner
+
+- name: Create actions-runner backend directory
+  file:
+    path: /home/{{ username }}/actions-runner/backend
+    state: directory
+    owner: "{{ username }}"
+    group: "{{ username }}"
+    mode: "0755"
+  tags: runner
+
+# Download
+- name: Download GitHub Actions Runner
+  shell: |
+    wget -q -O /home/{{ username }}/actions-runner/actions-runner.tar.gz https://github.com/actions/runner/releases/download/v2.335.1/actions-runner-linux-x64-2.335.1.tar.gz
+  args:
+    creates: /home/{{ username }}/actions-runner/actions-runner.tar.gz
+  tags: runner
+
+# Frontend
+- name: Extract runner for frontend
+  shell: |
+    tar xzf /home/{{ username }}/actions-runner/actions-runner.tar.gz -C /home/{{ username }}/actions-runner/frontend
+  args:
+    creates: /home/{{ username }}/actions-runner/frontend/config.sh
+    executable: /bin/bash
+  tags: runner
+
+- name: Configure frontend runner
+  become_user: "{{ username }}"
+  shell: |
+    cd /home/{{ username }}/actions-runner/frontend
+    ./config.sh --url {{ frontend_repo_url }} --token {{ github_runner_token_frontend }} --unattended --name "runner-frontend"
+  args:
+    creates: /home/{{ username }}/actions-runner/frontend/.runner
+    executable: /bin/bash
+  tags: runner
+
+- name: Install frontend runner as service
+  shell: |
+    cd /home/{{ username }}/actions-runner/frontend
+    ./svc.sh install {{ username }}
+  args:
+    creates: /etc/systemd/system/actions.runner.ramdhanifauzi21-fe-dumbmerch.runner-frontend.service
+    executable: /bin/bash
+  tags: runner
+
+- name: Start frontend runner service
+  shell: |
+    cd /home/{{ username }}/actions-runner/frontend
+    ./svc.sh start
+  args:
+    executable: /bin/bash
+  tags: runner
+
+# Backend
+- name: Extract runner for backend
+  shell: |
+    tar xzf /home/{{ username }}/actions-runner/actions-runner.tar.gz -C /home/{{ username }}/actions-runner/backend
+  args:
+    creates: /home/{{ username }}/actions-runner/backend/config.sh
+    executable: /bin/bash
+  tags: runner
+
+- name: Configure backend runner
+  become_user: "{{ username }}"
+  shell: |
+    cd /home/{{ username }}/actions-runner/backend
+    ./config.sh --url {{ backend_repo_url }} --token {{ github_runner_token_backend }} --unattended --name "runner-backend"
+  args:
+    creates: /home/{{ username }}/actions-runner/backend/.runner
+    executable: /bin/bash
+  tags: runner
+
+- name: Install backend runner as service
+  shell: |
+    cd /home/{{ username }}/actions-runner/backend
+    ./svc.sh install {{ username }}
+  args:
+    creates: /etc/systemd/system/actions.runner.ramdhanifauzi21-be-dumbmerch.runner-backend.service
+    executable: /bin/bash
+  tags: runner
+
+- name: Start backend runner service
+  shell: |
+    cd /home/{{ username }}/actions-runner/backend
+    ./svc.sh start
+  args:
+    executable: /bin/bash
+  tags: runner
+
+# ─────────────────────────────────────────
+# UNZIP FOR SONARQUBE SCANNER
+# ─────────────────────────────────────────
+- name: Install unzip (required for SonarQube scanner)
+  apt:
+    name: unzip
+    state: present
+    update_cache: yes
+  tags: cicd-deps

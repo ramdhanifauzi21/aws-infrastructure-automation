@@ -1,0 +1,21 @@
+# Terraform
+**/.terraform/
+*.tfstate
+*.tfstate.*
+terraform.tfvars
+*.tfvars
+tfplan
+
+# Sensitive files
+*.pem
+*.key
+.env
+
+# Ansible retry files
+*.retry
+
+# OS
+.DS_Store
+Thumbs.db
+
+ansible/group_vars/all

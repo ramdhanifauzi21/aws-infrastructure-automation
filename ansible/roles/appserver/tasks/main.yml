@@ -1,0 +1,132 @@
+---
+# ─────────────────────────────────────────
+# UFW APPSERVER
+# ─────────────────────────────────────────
+- name: Allow Frontend Staging port
+  ufw:
+    rule: allow
+    port: "{{ frontend_port_staging }}"
+    proto: tcp
+  tags: ufw
+
+- name: Allow Backend Staging port
+  ufw:
+    rule: allow
+    port: "{{ backend_port_staging }}"
+    proto: tcp
+  tags: ufw
+
+- name: Allow Docker Registry port
+  ufw:
+    rule: allow
+    port: "{{ registry_port }}"
+    proto: tcp
+  tags: ufw
+
+- name: Allow cAdvisor port
+  ufw:
+    rule: allow
+    port: "{{ cadvisor_port }}"
+    proto: tcp
+  tags: ufw
+
+# ─────────────────────────────────────────
+# Apps-Server Connect to GitHub
+# ─────────────────────────────────────────
+- name: Copy SSH private key to server
+  copy:
+    src: ~/.ssh/id_rsa
+    dest: /home/{{ username }}/.ssh/id_rsa
+    owner: "{{ username }}"
+    group: "{{ username }}"
+    mode: "0600"
+  tags: ssh-keygen
+
+- name: Copy SSH public key to server
+  copy:
+    src: ~/.ssh/id_rsa.pub
+    dest: /home/{{ username }}/.ssh/id_rsa.pub
+    owner: "{{ username }}"
+    group: "{{ username }}"
+    mode: "0644"
+  tags: ssh-keygen
+
+- name: Add GitHub to known_hosts
+  known_hosts:
+    name: github.com
+    key: "{{ lookup('pipe', 'ssh-keyscan github.com') }}"
+    path: /home/{{ username }}/.ssh/known_hosts
+  become_user: "{{ username }}"
+  tags: ssh-keygen
+
+# ─────────────────────────────────────────
+# FRONTEND STAGING
+# ─────────────────────────────────────────
+- name: Create fe-staging directory
+  file:
+    path: /home/{{ username }}/fe-staging
+    state: directory
+    owner: "{{ username }}"
+    group: "{{ username }}"
+    mode: "0755"
+  tags: fe-staging
+
+- name: Clone FE repo staging
+  git:
+    repo: "{{ frontend_repo }}"
+    dest: /home/{{ username }}/fe-staging
+    version: staging
+    force: yes
+    key_file: /home/{{ username }}/.ssh/id_rsa
+    accept_hostkey: yes
+  become_user: "{{ username }}"
+  tags: fe-staging
+
+- name: Deploy FE staging
+  shell: |
+    cd /home/{{ username }}/fe-staging
+    docker compose up -d --build
+  become_user: "{{ username }}"
+  async: 600
+  poll: 10
+  tags: fe-staging
+
+# ─────────────────────────────────────────
+# BACKEND STAGING
+# ─────────────────────────────────────────
+- name: Create be-staging directory
+  file:
+    path: /home/{{ username }}/be-staging
+    state: directory
+    owner: "{{ username }}"
+    group: "{{ username }}"
+    mode: "0755"
+  tags: be-staging
+
+- name: Clone BE repo staging
+  git:
+    repo: "{{ backend_repo }}"
+    dest: /home/{{ username }}/be-staging
+    version: staging
+    force: yes
+    key_file: /home/{{ username }}/.ssh/id_rsa
+    accept_hostkey: yes
+  become_user: "{{ username }}"
+  tags: be-staging
+
+- name: Copy .env BE staging
+  copy:
+    src: ~/be-dumbmerch/.env
+    dest: /home/{{ username }}/be-staging/.env
+    owner: "{{ username }}"
+    group: "{{ username }}"
+  tags: be-staging
+
+- name: Deploy BE staging
+  shell: |
+    cd /home/{{ username }}/be-staging
+    docker compose up -d --build
+  become_user: "{{ username }}"
+  async: 600
+  poll: 10
+  tags: be-staging

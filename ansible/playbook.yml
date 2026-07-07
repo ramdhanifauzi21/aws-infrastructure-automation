@@ -1,0 +1,54 @@
+---
+- name: Server Setup (all servers)
+  hosts: all
+  become: yes
+  roles:
+    - servers
+
+- name: Server Setup (Staging)
+  hosts: docker_server
+  become: yes
+  roles:
+    - stagingserver
+
+- name: Registry Setup
+  hosts: apps
+  become: yes
+  roles:
+    - registry
+
+- name: Gateway Setup
+  hosts: gateway
+  become: yes
+  roles:
+    - gateway
+
+- name: PostgreSQL Setup
+  hosts: database
+  become: yes
+  roles:
+    - database
+
+- name: Apps Deploy Setup
+  hosts: apps
+  become: yes
+  roles:
+    - appserver
+
+- name: Server Monitoring Setup
+  hosts: monitoring
+  become: yes
+  roles:
+    - monitoring
+
+- name: Server CICD Setup
+  hosts: cicd
+  become: yes
+  roles:
+    - cicd
+
+- name: Kubernetes Cluster Setup
+  hosts: k3s_master:k3s_worker
+  become: yes
+  roles:
+    - k3s
